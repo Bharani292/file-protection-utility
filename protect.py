@@ -1,40 +1,60 @@
 import os
+import hashlib
+import base64
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.primitives import hashes
 
-def lock_file(filename, password):
+def get_key(password, salt):
+    kdf = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=100000)
+    return base64.urlsafe_b64encode(kdf.derive(password.encode()))
+
+def get_hash(filename):
+    with open(filename, 'rb') as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+def encrypt_file(filename, password):
+    salt = os.urandom(16)
+    key = get_key(password, salt)
+    fernet = Fernet(key)
     with open(filename, 'rb') as f:
         data = f.read()
-    
-    # Simple XOR lock using password
-    key = password.encode()
-    locked = bytes([data[i] ^ key[i % len(key)] for i in range(len(data))])
-    
+    encrypted = fernet.encrypt(data)
     with open(filename + ".locked", 'wb') as f:
-        f.write(locked)
-    print(f"{filename} locked successfully! Saved as {filename}.locked")
+        f.write(salt + encrypted)
+    print(f"Encrypted! Saved as {filename}.locked")
+    print(f"Original SHA-256: {get_hash(filename)}")
 
-def unlock_file(filename, password):
+def decrypt_file(filename, password):
     with open(filename, 'rb') as f:
-        data = f.read()
-    
-    key = password.encode()
-    unlocked = bytes([data[i] ^ key[i % len(key)] for i in range(len(data))])
-    
+        content = f.read()
+    salt = content[:16]
+    encrypted = content[16:]
+    key = get_key(password, salt)
+    fernet = Fernet(key)
+    try:
+        decrypted = fernet.decrypt(encrypted)
+    except InvalidToken:
+        print("ERROR: Wrong password! No file created.")
+        return
     original_name = filename.replace(".locked", "")
-    with open("unlocked_" + original_name, 'wb') as f:
-        f.write(unlocked)
-    print(f"{filename} unlocked successfully! Saved as unlocked_{original_name}")
+    out_name = "decrypted_" + original_name
+    with open(out_name, 'wb') as f:
+        f.write(decrypted)
+    print(f"Decrypted! Saved as {out_name}")
+    print(f"Decrypted SHA-256: {get_hash(out_name)}")
+    print("Compare this hash with original hash - they must match!")
 
 print("=== File Protection Utility ===")
-print("1. Lock File")
-print("2. Unlock File")
+print("1. Encrypt")
+print("2. Decrypt")
 choice = input("Choose (1/2): ")
-
 filename = input("Enter file name: ")
 password = input("Enter password: ")
 
 if choice == "1":
-    lock_file(filename, password)
+    encrypt_file(filename, password)
 elif choice == "2":
-    unlock_file(filename, password)
+    decrypt_file(filename, password)
 else:
     print("Invalid choice!")
